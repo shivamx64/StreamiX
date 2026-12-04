@@ -252,6 +252,158 @@ func TestSignedPlaybackRejectsInvalidAndExpiredTokens(t *testing.T) {
 	}
 }
 
+func TestSignedHLSRejectsAnotherUsersVideo(t *testing.T) {
+	video := newCompletedVideoFixture()
+	video.UserID = uuid.MustParse(playbackTestUserID)
+
+	service := NewService(
+		&mockRepository{findResult: video},
+		&mockStorage{},
+		nil,
+	)
+
+	tokens := newPlaybackTestManager(t, time.Hour)
+
+	token, _, err := tokens.GeneratePlaybackToken(
+		uuid.NewString(),
+		video.ID.String(),
+	)
+	if err != nil {
+		t.Fatalf("GeneratePlaybackToken() error = %v", err)
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/playback/"+token+"/hls/master.m3u8",
+		nil,
+	)
+	response := httptest.NewRecorder()
+
+	newPlaybackRouter(service, tokens).ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
+	}
+}
+
+func TestSignedHLSRejectsUnfinishedVideo(t *testing.T) {
+	video := newCompletedVideoFixture()
+	video.Status = StatusProcessing
+	video.UserID = uuid.MustParse(playbackTestUserID)
+
+	service := NewService(
+		&mockRepository{findResult: video},
+		&mockStorage{},
+		nil,
+	)
+
+	tokens := newPlaybackTestManager(t, time.Hour)
+
+	token, _, err := tokens.GeneratePlaybackToken(
+		video.UserID.String(),
+		video.ID.String(),
+	)
+	if err != nil {
+		t.Fatalf("GeneratePlaybackToken() error = %v", err)
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/playback/"+token+"/hls/master.m3u8",
+		nil,
+	)
+	response := httptest.NewRecorder()
+
+	newPlaybackRouter(service, tokens).ServeHTTP(response, request)
+
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusConflict)
+	}
+}
+
+func TestSignedHLSRejectsMissingVideo(t *testing.T) {
+	video := newCompletedVideoFixture()
+	video.UserID = uuid.MustParse(playbackTestUserID)
+
+	service := NewService(
+		&mockRepository{findByIDErr: ErrNotFound},
+		&mockStorage{},
+		nil,
+	)
+
+	tokens := newPlaybackTestManager(t, time.Hour)
+
+	token, _, err := tokens.GeneratePlaybackToken(
+		video.UserID.String(),
+		video.ID.String(),
+	)
+	if err != nil {
+		t.Fatalf("GeneratePlaybackToken() error = %v", err)
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/playback/"+token+"/hls/master.m3u8",
+		nil,
+	)
+	response := httptest.NewRecorder()
+
+	newPlaybackRouter(service, tokens).ServeHTTP(response, request)
+
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNotFound)
+	}
+}
+
+func TestSignedHLSRejectsPathTraversal(t *testing.T) {
+	video := newCompletedVideoFixture()
+	video.UserID = uuid.MustParse(playbackTestUserID)
+
+	store := &mockStorage{openContent: "must-not-be-served"}
+	service := NewService(
+		&mockRepository{findResult: video},
+		store,
+		nil,
+	)
+
+	tokens := newPlaybackTestManager(t, time.Hour)
+
+	token, _, err := tokens.GeneratePlaybackToken(
+		video.UserID.String(),
+		video.ID.String(),
+	)
+	if err != nil {
+		t.Fatalf("GeneratePlaybackToken() error = %v", err)
+	}
+
+	paths := []string{
+		"/playback/" + token + "/hls/../source.mp4",
+		"/playback/" + token + "/hls/%2e%2e/source.mp4",
+		"/playback/" + token + "/hls/..%2fsource.mp4",
+		"/playback/" + token + "/hls/240p/../../source.mp4",
+		"/playback/" + token + "/hls/..%5csource.mp4",
+	}
+
+	for _, requestPath := range paths {
+		t.Run(requestPath, func(t *testing.T) {
+			store.openedKey = ""
+
+			request := httptest.NewRequest(http.MethodGet, requestPath, nil)
+			response := httptest.NewRecorder()
+
+			newPlaybackRouter(service, tokens).ServeHTTP(response, request)
+
+			if response.Code == http.StatusOK {
+				t.Fatalf("status = %d, want a non-success status", response.Code)
+			}
+
+			if store.openedKey != "" {
+				t.Errorf("traversal request opened storage key %q", store.openedKey)
+			}
+		})
+	}
+}
+
 func TestPlaybackSessionMapsOwnerErrors(t *testing.T) {
 	tests := []struct {
 		name string

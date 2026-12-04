@@ -2,6 +2,7 @@ package videos
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -232,23 +233,52 @@ func serveMedia(
 			apphttp.NotFound(ctx, "media not available")
 		case errors.Is(err, ErrForbidden):
 			apphttp.Forbidden(ctx, "video does not belong to user")
+		case errors.Is(err, ErrNotReady):
+			apphttp.Conflict(ctx, "video is not ready for playback")
 		default:
 			apphttp.InternalServerError(ctx)
 		}
 		return
 	}
 
+	if media == nil || media.Content == nil {
+		apphttp.InternalServerError(ctx)
+		return
+	}
+
 	defer media.Content.Close()
+
+	ctx.Header("Content-Type", media.ContentType)
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Header("Cache-Control", mediaCacheControl(media.Name))
+
+	// Local files implement io.ReadSeeker, so http.ServeContent can
+	// answer Range and conditional requests without buffering the file.
+	// Remote object streams are copied directly with a Content-Length.
+	if content, ok := media.Content.(io.ReadSeeker); ok {
+		http.ServeContent(
+			ctx.Writer,
+			ctx.Request,
+			media.Name,
+			media.ModTime,
+			content,
+		)
+		return
+	}
+
+	ctx.Header("Accept-Ranges", "none")
+
+	contentLength := media.Size
+	if contentLength <= 0 {
+		contentLength = -1
+	}
 
 	ctx.DataFromReader(
 		http.StatusOK,
-		-1,
+		contentLength,
 		media.ContentType,
 		media.Content,
-		map[string]string{
-			"Cache-Control":          "private, max-age=3600",
-			"X-Content-Type-Options": "nosniff",
-		},
+		nil,
 	)
 }
 

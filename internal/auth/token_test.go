@@ -159,6 +159,49 @@ func TestValidateRefreshTokenRejectsExpiredToken(t *testing.T) {
 	}
 }
 
+func TestGeneratePlaybackTokenRequiresIdentity(t *testing.T) {
+	manager := newTestTokenManager(t)
+
+	tests := []struct {
+		name    string
+		userID  string
+		videoID string
+	}{
+		{name: "missing user", videoID: "video-456"},
+		{name: "missing video", userID: "user-123"},
+		{name: "missing both"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, _, err := manager.GeneratePlaybackToken(
+				test.userID,
+				test.videoID,
+			); err == nil {
+				t.Fatal("GeneratePlaybackToken() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestValidatePlaybackTokenRejectsIncompleteClaims(t *testing.T) {
+	manager := newTestTokenManager(t)
+
+	token, _, err := manager.generateToken(
+		"user-123",
+		"",
+		"playback",
+		time.Hour,
+	)
+	if err != nil {
+		t.Fatalf("generateToken() error = %v", err)
+	}
+
+	if _, err := manager.ValidatePlaybackToken(token); err == nil {
+		t.Error("ValidatePlaybackToken() succeeded without a video ID")
+	}
+}
+
 func TestValidatePlaybackTokenRejectsExpiredToken(t *testing.T) {
 	manager := NewTokenManager(config.AuthConfig{
 		JWTSecret:        "test-secret-that-is-long-enough-for-hs256",

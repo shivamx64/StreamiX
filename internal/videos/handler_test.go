@@ -1,6 +1,7 @@
 package videos
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -160,6 +161,120 @@ func TestHLSStreamsMediaAndPassesPath(t *testing.T) {
 	}
 }
 
+// seekReadCloser lets http.ServeContent exercise the range path in tests.
+type seekReadCloser struct {
+	*bytes.Reader
+}
+
+func (seekReadCloser) Close() error {
+	return nil
+}
+
+func TestMediaSupportsRangeRequests(t *testing.T) {
+	content := []byte("0123456789")
+
+	service := &stubService{
+		thumbnail: &MediaFile{
+			Content:     seekReadCloser{bytes.NewReader(content)},
+			ContentType: "image/jpeg",
+			Name:        "thumbnail.jpg",
+			Size:        int64(len(content)),
+		},
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/videos/video-id/thumbnail",
+		nil,
+	)
+	request.Header.Set("Range", "bytes=2-5")
+	response := httptest.NewRecorder()
+
+	newMediaRouter(service).ServeHTTP(response, request)
+
+	if response.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusPartialContent)
+	}
+
+	if got := response.Body.String(); got != "2345" {
+		t.Errorf("body = %q, want 2345", got)
+	}
+
+	if got := response.Header().Get("Content-Range"); got != "bytes 2-5/10" {
+		t.Errorf("Content-Range = %q, want bytes 2-5/10", got)
+	}
+
+	if got := response.Header().Get("Content-Length"); got != "4" {
+		t.Errorf("Content-Length = %q, want 4", got)
+	}
+
+	if got := response.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", got)
+	}
+}
+
+func TestMediaSetsContentLengthAndCachePolicy(t *testing.T) {
+	content := "0123456789"
+
+	service := &stubService{
+		hls: &MediaFile{
+			Content:     io.NopCloser(strings.NewReader(content)),
+			ContentType: "video/mp2t",
+			Name:        "segment_001.ts",
+			Size:        int64(len(content)),
+		},
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/videos/video-id/hls/240p/segment_001.ts",
+		nil,
+	)
+	response := httptest.NewRecorder()
+
+	newMediaRouter(service).ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+
+	if got := response.Header().Get("Content-Length"); got != "10" {
+		t.Errorf("Content-Length = %q, want 10", got)
+	}
+
+	if got := response.Header().Get("Accept-Ranges"); got != "none" {
+		t.Errorf("Accept-Ranges = %q, want none", got)
+	}
+
+	if got := response.Header().Get("Cache-Control"); got != "private, max-age=3600" {
+		t.Errorf("Cache-Control = %q, want private, max-age=3600", got)
+	}
+}
+
+func TestPlaylistCachePolicyIsShortLived(t *testing.T) {
+	service := &stubService{
+		hls: &MediaFile{
+			Content:     io.NopCloser(strings.NewReader("#EXTM3U")),
+			ContentType: "application/vnd.apple.mpegurl",
+			Name:        "master.m3u8",
+			Size:        7,
+		},
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/videos/video-id/hls/master.m3u8",
+		nil,
+	)
+	response := httptest.NewRecorder()
+
+	newMediaRouter(service).ServeHTTP(response, request)
+
+	if got := response.Header().Get("Cache-Control"); got != "private, max-age=60" {
+		t.Errorf("Cache-Control = %q, want private, max-age=60", got)
+	}
+}
+
 func TestMediaErrorsMapToHTTP(t *testing.T) {
 	tests := []struct {
 		name string
@@ -168,6 +283,7 @@ func TestMediaErrorsMapToHTTP(t *testing.T) {
 	}{
 		{name: "not found", err: ErrNotFound, want: http.StatusNotFound},
 		{name: "forbidden", err: ErrForbidden, want: http.StatusForbidden},
+		{name: "not ready", err: ErrNotReady, want: http.StatusConflict},
 		{name: "internal", err: errBoom, want: http.StatusInternalServerError},
 	}
 

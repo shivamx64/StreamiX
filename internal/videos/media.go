@@ -6,6 +6,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/shivamx64/streamix/internal/storage"
 )
@@ -14,6 +15,9 @@ import (
 type MediaFile struct {
 	Content     io.ReadCloser
 	ContentType string
+	Name        string
+	Size        int64
+	ModTime     time.Time
 }
 
 // OpenThumbnail opens the generated poster image for a completed video.
@@ -28,7 +32,11 @@ func (s *service) OpenThumbnail(
 		return nil, err
 	}
 
-	if video.Status != StatusCompleted || video.ThumbnailKey == "" {
+	if video.Status != StatusCompleted {
+		return nil, ErrNotReady
+	}
+
+	if video.ThumbnailKey == "" {
 		return nil, ErrNotFound
 	}
 
@@ -50,7 +58,11 @@ func (s *service) OpenHLS(
 		return nil, err
 	}
 
-	if video.Status != StatusCompleted || video.HLSMasterKey == "" {
+	if video.Status != StatusCompleted {
+		return nil, ErrNotReady
+	}
+
+	if video.HLSMasterKey == "" {
 		return nil, ErrNotFound
 	}
 
@@ -75,7 +87,7 @@ func (s *service) openMedia(
 	key string,
 ) (*MediaFile, error) {
 
-	reader, err := s.storage.Open(ctx, key)
+	object, err := s.storage.Open(ctx, key)
 	if err != nil {
 		if errors.Is(err, storage.ErrFileNotFound) {
 			return nil, ErrNotFound
@@ -85,8 +97,11 @@ func (s *service) openMedia(
 	}
 
 	return &MediaFile{
-		Content:     reader,
+		Content:     object.Content,
 		ContentType: mediaContentType(key),
+		Name:        path.Base(key),
+		Size:        object.Size,
+		ModTime:     object.ModTime,
 	}, nil
 }
 
@@ -109,6 +124,17 @@ func cleanMediaPath(raw string) (string, bool) {
 	}
 
 	return raw, true
+}
+
+// mediaCacheControl returns the browser cache policy for a stored key.
+// Playlists are short-lived so token refreshes are picked up quickly;
+// segments and posters are immutable for the life of a completed video.
+func mediaCacheControl(key string) string {
+	if strings.EqualFold(path.Ext(key), ".m3u8") {
+		return "private, max-age=60"
+	}
+
+	return "private, max-age=3600"
 }
 
 // mediaContentType returns the response content type for a stored key.

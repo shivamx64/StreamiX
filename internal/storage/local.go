@@ -57,7 +57,7 @@ func (s *LocalStorage) Save(
 func (s *LocalStorage) Open(
 	ctx context.Context,
 	key string,
-) (io.ReadCloser, error) {
+) (*Object, error) {
 
 	path := filepath.Join(
 		s.root,
@@ -73,7 +73,18 @@ func (s *LocalStorage) Open(
 		return nil, fmt.Errorf("%w: %v", ErrOpenFailed, err)
 	}
 
-	return file, nil
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("%w: %v", ErrOpenFailed, err)
+	}
+
+	return &Object{
+		Key:     key,
+		Size:    info.Size(),
+		ModTime: info.ModTime(),
+		Content: file,
+	}, nil
 }
 
 func (s *LocalStorage) Delete(

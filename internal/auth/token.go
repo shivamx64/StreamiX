@@ -73,6 +73,10 @@ func (m *TokenManager) GeneratePlaybackToken(
 	userID string,
 	videoID string,
 ) (string, time.Time, error) {
+	if userID == "" || videoID == "" {
+		return "", time.Time{}, ErrInvalidToken
+	}
+
 	token, claims, err := m.generateToken(
 		userID,
 		videoID,
@@ -137,6 +141,12 @@ func (m *TokenManager) validateToken(
 		return nil, ErrInvalidToken
 	}
 
+	// Playback URLs are deliberately self-contained and must always
+	// carry an expiry so a leaked URL cannot remain valid forever.
+	if wantType == "playback" && claims.ExpiresAt == nil {
+		return nil, ErrInvalidToken
+	}
+
 	return claims, nil
 }
 
@@ -164,7 +174,7 @@ func (m *TokenManager) ValidatePlaybackToken(
 		return nil, err
 	}
 
-	if claims.VideoID == "" {
+	if claims.UserID == "" || claims.VideoID == "" {
 		return nil, ErrInvalidToken
 	}
 

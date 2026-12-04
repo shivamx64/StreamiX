@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -121,21 +122,40 @@ func TestS3StorageSaveError(t *testing.T) {
 }
 
 func TestS3StorageOpen(t *testing.T) {
+	size := int64(7)
+	contentType := "application/vnd.apple.mpegurl"
+	modified := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+
 	objects := &fakeS3Objects{
 		getOutput: &s3.GetObjectOutput{
-			Body: io.NopCloser(strings.NewReader("content")),
+			Body:          io.NopCloser(strings.NewReader("content")),
+			ContentLength: &size,
+			ContentType:   &contentType,
+			LastModified:  &modified,
 		},
 	}
 
 	store := newS3Storage(objects, &fakeS3Uploader{}, "media")
 
-	reader, err := store.Open(context.Background(), "key")
+	object, err := store.Open(context.Background(), "key")
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
-	defer reader.Close()
+	defer object.Content.Close()
 
-	content, err := io.ReadAll(reader)
+	if object.Size != size {
+		t.Errorf("Open() size = %d, want %d", object.Size, size)
+	}
+
+	if object.ContentType != contentType {
+		t.Errorf("Open() content type = %q, want %q", object.ContentType, contentType)
+	}
+
+	if !object.ModTime.Equal(modified) {
+		t.Errorf("Open() mod time = %v, want %v", object.ModTime, modified)
+	}
+
+	content, err := io.ReadAll(object.Content)
 	if err != nil {
 		t.Fatalf("ReadAll() error = %v", err)
 	}

@@ -26,13 +26,21 @@ func TestLocalStorageSaveOpen(t *testing.T) {
 		t.Errorf("Save() size = %d, want 5", saved.Size)
 	}
 
-	reader, err := store.Open(ctx, "user/1/video.mp4")
+	object, err := store.Open(ctx, "user/1/video.mp4")
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
-	defer reader.Close()
+	defer object.Content.Close()
 
-	content, err := io.ReadAll(reader)
+	if object.Size != 5 {
+		t.Errorf("Open() size = %d, want 5", object.Size)
+	}
+
+	if object.ModTime.IsZero() {
+		t.Error("Open() mod time is zero, want file modification time")
+	}
+
+	content, err := io.ReadAll(object.Content)
 	if err != nil {
 		t.Fatalf("ReadAll() error = %v", err)
 	}

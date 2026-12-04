@@ -2,6 +2,8 @@ package routes
 
 import (
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -43,6 +45,36 @@ func TestRegisterMediaRoutes(t *testing.T) {
 	for _, route := range want {
 		if !registered[route] {
 			t.Errorf("route %q is not registered", route)
+		}
+	}
+}
+
+func TestMediaRoutesRequireAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+
+	Register(router, &container.Container{
+		Config:          &config.Config{},
+		Logger:          slog.Default(),
+		UserHandler:     users.NewHandler(nil),
+		VideoHandler:    videos.NewHandler(nil),
+		PlaybackHandler: videos.NewPlaybackHandler(nil, auth.NewTokenManager(config.AuthConfig{})),
+	})
+
+	paths := []string{
+		"/api/v1/videos/video-id/hls/master.m3u8",
+		"/api/v1/videos/video-id/thumbnail",
+	}
+
+	for _, path := range paths {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		response := httptest.NewRecorder()
+
+		router.ServeHTTP(response, request)
+
+		if response.Code != http.StatusUnauthorized {
+			t.Errorf("%s status = %d, want %d", path, response.Code, http.StatusUnauthorized)
 		}
 	}
 }

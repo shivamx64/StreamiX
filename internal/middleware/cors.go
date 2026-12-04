@@ -30,11 +30,15 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 			"Content-Type",
 			"Accept",
 			"Authorization",
+			"Range",
 			RequestIDHeader,
 		},
 
 		ExposeHeaders: []string{
 			RequestIDHeader,
+			"Accept-Ranges",
+			"Content-Length",
+			"Content-Range",
 		},
 
 		AllowCredentials: true,

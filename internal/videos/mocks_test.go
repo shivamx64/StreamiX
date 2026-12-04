@@ -122,14 +122,20 @@ func (m *mockStorage) Save(ctx context.Context, key string, reader io.Reader) (*
 	return file, nil
 }
 
-func (m *mockStorage) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+func (m *mockStorage) Open(ctx context.Context, key string) (*storage.Object, error) {
 	m.openedKey = key
 
 	if m.openErr != nil {
 		return nil, m.openErr
 	}
 
-	return io.NopCloser(strings.NewReader(m.openContent)), nil
+	content := m.openContent
+
+	return &storage.Object{
+		Key:     key,
+		Size:    int64(len(content)),
+		Content: io.NopCloser(strings.NewReader(content)),
+	}, nil
 }
 
 func (m *mockStorage) Delete(ctx context.Context, key string) error {

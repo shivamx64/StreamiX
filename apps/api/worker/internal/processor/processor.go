@@ -217,11 +217,11 @@ func (p *Processor) download(
 	dest string,
 ) error {
 
-	reader, err := p.storage.Open(ctx, key)
+	object, err := p.storage.Open(ctx, key)
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
+	defer object.Content.Close()
 
 	file, err := os.Create(dest)
 	if err != nil {
@@ -229,7 +229,7 @@ func (p *Processor) download(
 	}
 	defer file.Close()
 
-	if _, err := io.Copy(file, reader); err != nil {
+	if _, err := io.Copy(file, object.Content); err != nil {
 		return fmt.Errorf("copy source to disk: %w", err)
 	}
 

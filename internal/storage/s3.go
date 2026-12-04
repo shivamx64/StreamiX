@@ -151,11 +151,11 @@ func (s *S3Storage) Save(
 	}, nil
 }
 
-// Open downloads an object from the bucket.
+// Open streams an object from the bucket.
 func (s *S3Storage) Open(
 	ctx context.Context,
 	key string,
-) (io.ReadCloser, error) {
+) (*Object, error) {
 
 	output, err := s.objects.GetObject(
 		ctx,
@@ -172,7 +172,24 @@ func (s *S3Storage) Open(
 		return nil, fmt.Errorf("%w: %v", ErrOpenFailed, err)
 	}
 
-	return output.Body, nil
+	object := &Object{
+		Key:     key,
+		Content: output.Body,
+	}
+
+	if output.ContentLength != nil {
+		object.Size = *output.ContentLength
+	}
+
+	if output.ContentType != nil {
+		object.ContentType = *output.ContentType
+	}
+
+	if output.LastModified != nil {
+		object.ModTime = *output.LastModified
+	}
+
+	return object, nil
 }
 
 // Delete removes an object from the bucket. S3 deletes are idempotent,

@@ -91,7 +91,7 @@ A Next.js App Router application with three route groups:
 - `(auth)` — guest-only login and signup; authenticated users are redirected to the dashboard
 - `(authentication)/(dashboard)` — the protected dashboard: overview, upload, video library, and video detail pages. Unauthenticated users are sent to `/login?next=...` and returned to their original page after signing in.
 
-Server state is managed with TanStack Query; authentication state lives in a React context backed by localStorage and an axios request interceptor that attaches the Bearer token. Forms use react-hook-form with zod validation, uploads use react-dropzone, and video status is polled every five seconds. Completed videos request a short-lived playback session and use the returned signed HLS URL with hls.js; the token in the URL path also authorizes variant playlists, segments, and the poster without attaching an Authorization header.
+Server state is managed with TanStack Query; authentication state lives in a React context backed by localStorage and an axios request interceptor that attaches the Bearer token. Forms use react-hook-form with zod validation, uploads use react-dropzone, and video status is polled every five seconds. Completed videos request a short-lived playback session and use the returned signed HLS URL with hls.js, falling back to native HLS playback where hls.js is unavailable (for example iOS Safari). The token in the URL path also authorizes variant playlists, segments, and the poster without attaching an Authorization header. The player refreshes an expired session once, resumes at the previous position, and displays loading, buffering, and playback-error states.
 
 ### Backend
 
@@ -105,7 +105,7 @@ Signed playback tokens are separate HS256 JWTs with `type=playback`, a user ID, 
 
 ### Storage
 
-The `internal/storage` package defines a minimal interface (`Save`, `Open`, `Delete`) and ships local-filesystem and S3-compatible implementations. Set `STORAGE_DRIVER=local` (the default) or `STORAGE_DRIVER=s3` and configure the `S3_*` variables. Object keys are identical across drivers and namespaced per user and video:
+The `internal/storage` package defines a minimal interface (`Save`, `Open`, `Delete`) and ships local-filesystem and S3-compatible implementations. `Open` returns a streaming object handle with optional size, content type, and modification time metadata, so the API can set `Content-Length`, answer local `Range` requests, and close the object when the client disconnects without buffering media in memory. Set `STORAGE_DRIVER=local` (the default) or `STORAGE_DRIVER=s3` and configure the `S3_*` variables. Object keys are identical across drivers and namespaced per user and video:
 
 ```text
 storage/{user_id}/{video_id}/{original_filename}   source file
@@ -549,13 +549,13 @@ Responds `409` when the video has not completed processing. Tokens expire after 
 
 `GET /api/v1/playback/:token/thumbnail` — no Authorization header required.
 
-The token must be a valid, unexpired playback token. Because the token is in the URL path, relative HLS playlist entries inherit it automatically for variant playlists and segments. Invalid or expired tokens return `401`.
+The token must be a valid, unexpired playback token. Because the token is in the URL path, relative HLS playlist entries inherit it automatically for variant playlists and segments. Invalid or expired tokens return `401`; a token for a video that is not complete returns `409`; missing assets return `404`. Playlists are served with a short private cache lifetime, while segments and thumbnails use a one-hour private cache. Local storage also supports byte-range requests for clients that ask for them.
 
 #### Get thumbnail with bearer auth
 
 `GET /api/v1/videos/:id/thumbnail` — authenticated, owner only.
 
-Streams the generated JPEG poster for a completed video. Responds `404` until processing has completed.
+Streams the generated JPEG poster for a completed video. Responds `409` while processing is incomplete and `404` when the stored poster is missing.
 
 #### Stream HLS with bearer auth
 

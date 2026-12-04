@@ -135,6 +135,40 @@ func TestOpenMediaRequiresCompletedVideo(t *testing.T) {
 		ctx,
 		video.UserID.String(),
 		video.ID.String(),
+	); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("OpenThumbnail() error = %v, want ErrNotReady", err)
+	}
+
+	if _, err := service.OpenHLS(
+		ctx,
+		video.UserID.String(),
+		video.ID.String(),
+		"master.m3u8",
+	); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("OpenHLS() error = %v, want ErrNotReady", err)
+	}
+
+	if store.openedKey != "" {
+		t.Errorf("media opened %q for an unfinished video", store.openedKey)
+	}
+}
+
+func TestOpenMediaRequiresStoredKeys(t *testing.T) {
+	ctx := context.Background()
+
+	video := newCompletedVideoFixture()
+	video.HLSMasterKey = ""
+	video.ThumbnailKey = ""
+
+	repo := &mockRepository{findResult: video}
+	store := &mockStorage{}
+
+	service := newTestService(repo, store, nil)
+
+	if _, err := service.OpenThumbnail(
+		ctx,
+		video.UserID.String(),
+		video.ID.String(),
 	); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("OpenThumbnail() error = %v, want ErrNotFound", err)
 	}
@@ -149,7 +183,7 @@ func TestOpenMediaRequiresCompletedVideo(t *testing.T) {
 	}
 
 	if store.openedKey != "" {
-		t.Errorf("media opened %q for an unfinished video", store.openedKey)
+		t.Errorf("media opened %q for a completed video without keys", store.openedKey)
 	}
 }
 
@@ -190,6 +224,52 @@ func TestOpenMediaMapsMissingStorageObject(t *testing.T) {
 		video.ID.String(),
 	); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("OpenThumbnail() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOpenHLSMapsMissingStorageObject(t *testing.T) {
+	ctx := context.Background()
+
+	video := newCompletedVideoFixture()
+	repo := &mockRepository{findResult: video}
+	store := &mockStorage{openErr: storage.ErrFileNotFound}
+
+	service := newTestService(repo, store, nil)
+
+	if _, err := service.OpenHLS(
+		ctx,
+		video.UserID.String(),
+		video.ID.String(),
+		"240p/segment_001.ts",
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("OpenHLS() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOpenMediaPropagatesStorageFailure(t *testing.T) {
+	ctx := context.Background()
+
+	video := newCompletedVideoFixture()
+	repo := &mockRepository{findResult: video}
+	store := &mockStorage{openErr: errBoom}
+
+	service := newTestService(repo, store, nil)
+
+	if _, err := service.OpenThumbnail(
+		ctx,
+		video.UserID.String(),
+		video.ID.String(),
+	); !errors.Is(err, errBoom) {
+		t.Fatalf("OpenThumbnail() error = %v, want errBoom", err)
+	}
+
+	if _, err := service.OpenHLS(
+		ctx,
+		video.UserID.String(),
+		video.ID.String(),
+		"master.m3u8",
+	); !errors.Is(err, errBoom) {
+		t.Fatalf("OpenHLS() error = %v, want errBoom", err)
 	}
 }
 

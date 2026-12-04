@@ -169,6 +169,11 @@ export default function VideoDetailPage() {
                           ? "This video could not be processed."
                           : "Preview available once processing completes"}
                       </p>
+                      {status === "failed" && video.processing_error ? (
+                        <p className="max-w-md px-6 text-xs leading-5 text-danger-soft-foreground">
+                          {video.processing_error}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 )}
